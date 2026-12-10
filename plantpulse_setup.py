@@ -1,13 +1,17 @@
+
 # ============================================================
 # PLANTPULSE - COMPLETE INITIALIZATION AND INFERENCE
+#
 # Run this file after restarting the Jupyter kernel.
 #
 # In Jupyter:
-#   exec(open(r"C:\Users\haneef\Desktop\PlantPulse\plantpulse_setup.py.txt",
-#             encoding="utf-8").read())
+# exec(open(
+#     r"C:\Users\haneef\Desktop\PlantPulse\plantpulse_setup.py.txt",
+#     encoding="utf-8"
+# ).read())
 #
-# This file LOADS existing saved assets. It does NOT retrain the model
-# or rebuild the ChromaDB collection.
+# This file LOADS existing saved assets.
+# It does NOT retrain the model or rebuild ChromaDB.
 # ============================================================
 
 
@@ -52,17 +56,25 @@ LLM_PATH = os.path.join(
     "Llama-3.2-1B-Instruct-Q5_K_M.gguf"
 )
 
+EMBEDDING_MODEL_NAME = "all-MiniLM-L6-v2"
+
+EMBEDDING_MODEL_PATH = os.path.join(
+    MODELS_PATH,
+    "embedding_model"
+)
+
 COLLECTION_NAME = "plantpulse_knowledge"
 
 IMAGE_SIZE = (224, 224)
+
 CONFIDENCE_THRESHOLD = 80.0
 
-# ChromaDB cosine distance: smaller is more similar.
-# This is a provisional threshold and should be evaluated against
-# representative questions, not treated as a calibrated probability.
+# ChromaDB cosine distance:
+# Smaller distance means more similar.
 RAG_DISTANCE_THRESHOLD = 0.65
 
 RAG_TOP_K = 20
+
 RAG_MAX_CONTEXT_CHUNKS = 5
 
 
@@ -80,11 +92,13 @@ required_paths = {
 }
 
 missing_paths = [
-    label for label, path in required_paths.items()
+    label
+    for label, path in required_paths.items()
     if not os.path.exists(path)
 ]
 
 if missing_paths:
+
     raise FileNotFoundError(
         "PlantPulse cannot initialize. Missing required items:\n- "
         + "\n- ".join(missing_paths)
@@ -95,7 +109,7 @@ if missing_paths:
 # 4. LOAD EFFICIENTNET-B0
 # ============================================================
 
-print("Loading EfficientNet-B0...")
+print("\nLoading EfficientNet-B0...")
 
 model = tf.keras.models.load_model(MODEL_PATH)
 
@@ -103,17 +117,38 @@ print("EfficientNet-B0 loaded.")
 
 
 # ============================================================
-# 5. LOAD CLASS NAMES
+# 5. LOAD AND VALIDATE CLASS NAMES
 # ============================================================
 
-print("Loading class names...")
+print("\nLoading class names...")
 
 with open(CLASS_NAMES_PATH, "r", encoding="utf-8") as file:
+
     class_names = json.load(file)
 
-if not isinstance(class_names, list) or len(class_names) != 3:
+
+EXPECTED_CLASSES = {
+    "Tomato___Early_blight",
+    "Tomato___Late_blight",
+    "Tomato___healthy"
+}
+
+if not isinstance(class_names, list):
+
     raise ValueError(
-        "class_names.json should contain the three trained class names."
+        "class_names.json must contain a list."
+    )
+
+if len(class_names) != 3 or set(class_names) != EXPECTED_CLASSES:
+
+    raise ValueError(
+        "Class names do not match the expected trained model classes."
+    )
+
+if model.output_shape[-1] != len(class_names):
+
+    raise ValueError(
+        "Model output count does not match the number of class names."
     )
 
 print("Class names:", class_names)
@@ -123,37 +158,67 @@ print("Class names:", class_names)
 # 6. LOAD SENTENCE-TRANSFORMER EMBEDDING MODEL
 # ============================================================
 
-print("Loading embedding model...")
+print("\nLoading embedding model...")
 
-embedding_model = SentenceTransformer("all-MiniLM-L6-v2")
+if os.path.isdir(EMBEDDING_MODEL_PATH):
+
+    embedding_model = SentenceTransformer(
+        EMBEDDING_MODEL_PATH,
+        local_files_only=True
+    )
+
+    print("Loaded local embedding model.")
+
+else:
+
+    print("Local embedding model not found.")
+
+    print("Downloading embedding model for first-time setup...")
+
+    embedding_model = SentenceTransformer(
+        EMBEDDING_MODEL_NAME
+    )
+
+    embedding_model.save(EMBEDDING_MODEL_PATH)
+
+    print("Embedding model saved locally.")
 
 print("Embedding model loaded.")
 
 
 # ============================================================
-# 7. CONNECT TO THE EXISTING CHROMADB COLLECTION
+# 7. CONNECT TO EXISTING CHROMADB COLLECTION
 # ============================================================
 
-print("Connecting to ChromaDB...")
+print("\nConnecting to ChromaDB...")
 
-client = chromadb.PersistentClient(path=CHROMA_PATH)
+client = chromadb.PersistentClient(
+    path=CHROMA_PATH
+)
 
 try:
-    collection = client.get_collection(name=COLLECTION_NAME)
+
+    collection = client.get_collection(
+        name=COLLECTION_NAME
+    )
+
 except Exception as error:
+
     raise RuntimeError(
         f"ChromaDB collection '{COLLECTION_NAME}' was not found. "
-        "Check the chroma_db folder and collection name. "
+        "Check the database folder and collection name. "
         "Do not delete the database. Original error: "
         + str(error)
     )
 
 if collection.count() == 0:
+
     raise RuntimeError(
-        "The PlantPulse ChromaDB collection exists but contains no chunks."
+        "The PlantPulse ChromaDB collection is empty."
     )
 
 print("ChromaDB connected.")
+
 print("Knowledge chunks:", collection.count())
 
 
@@ -161,7 +226,7 @@ print("Knowledge chunks:", collection.count())
 # 8. LOAD LOCAL LLAMA MODEL
 # ============================================================
 
-print("Loading local Llama model. This may take a little time...")
+print("\nLoading local Llama model. This may take a little time...")
 
 llm = Llama(
     model_path=LLM_PATH,
@@ -176,27 +241,29 @@ print("Llama model loaded.")
 
 # ============================================================
 # 9. SOURCE REFERENCE FALLBACKS
-# Chroma metadata source_urls are preferred when available.
-# These URLs are fallbacks for the four curated knowledge categories.
 # ============================================================
 
 SOURCE_URLS = {
+
     "early_blight": [
         "https://extension.umd.edu/resource/early-blight-tomatoes",
         "https://extension.umn.edu/agriculture/specialty-crops/vegetable-farming/disease-management/early-blight-in-tomato-and-potato",
         "https://extension.colostate.edu/resource/tomato-early-blight/"
     ],
+
     "late_blight": [
         "https://factsheetadmin.plantwise.org/Uploads/PDFs/20157800171.pdf",
         "https://ipm.cahnr.uconn.edu/tomato-late-blight/",
         "https://ipm.ucanr.edu/agriculture/tomato/late-blight/"
     ],
+
     "healthy_tomato": [
         "https://extension.umd.edu/resource/growing-tomatoes-home-garden",
         "https://extension.missouri.edu/publications/g6461",
         "https://agri.sindh.gov.pk/Tomato-Crop",
         "https://zarat.kp.gov.pk/crops/view_crop/5"
     ],
+
     "flower_drop": [
         "https://gardening.usask.ca/articles-and-lists/articles-disorders/disorder-blossom-drop-in-tomatoes.php",
         "https://extension.okstate.edu/fact-sheets/common-diseases-of-tomatoes-part-iii-non-infectious-diseases",
@@ -212,10 +279,11 @@ SOURCE_URLS = {
 # ============================================================
 
 def detect_disease_topic(question):
+
     question = str(question).lower()
 
-    # Flower-drop questions take priority. A question about flowers
-    # should not be forced into the image classifier's disease category.
+    # Flower-drop questions take priority.
+
     if any(term in question for term in [
         "flower drop",
         "flowers falling",
@@ -226,29 +294,42 @@ def detect_disease_topic(question):
         "fruit set",
         "tomato flowers"
     ]):
+
         return "flower_drop"
 
-    # Classifier output names
+    # Classifier output names.
+
     if "tomato___early_blight" in question:
+
         return "early_blight"
+
     elif "tomato___late_blight" in question:
+
         return "late_blight"
+
     elif "tomato___healthy" in question:
+
         return "healthy_tomato"
 
-    # Disease names in ordinary questions
+    # Disease names.
+
     if "early blight" in question:
+
         return "early_blight"
+
     elif "late blight" in question:
+
         return "late_blight"
 
-    # Characteristic symptom descriptions
+    # Characteristic symptoms.
+
     if any(term in question for term in [
         "concentric rings",
         "circular brown spots",
         "brown circular spots",
         "older lower leaves"
     ]):
+
         return "early_blight"
 
     if any(term in question for term in [
@@ -256,9 +337,11 @@ def detect_disease_topic(question):
         "water soaked",
         "rapidly spreading dark lesions"
     ]):
+
         return "late_blight"
 
-    # General tomato plant care
+    # General tomato care.
+
     if any(term in question for term in [
         "healthy tomato",
         "watering",
@@ -273,181 +356,317 @@ def detect_disease_topic(question):
         "tomato plant",
         "tomato plants"
     ]):
+
         return "healthy_tomato"
 
     return None
 
 
 # ============================================================
-# 11. INTENT DETECTION
+# 11. RESOLVE DISEASE TOPIC
+# Uses question topic first, image prediction as fallback.
+# ============================================================
+
+def resolve_disease_topic(question, predicted_disease=None):
+
+    topic = detect_disease_topic(question)
+
+    if topic is not None:
+
+        return topic
+
+    return detect_disease_topic(predicted_disease)
+
+
+# ============================================================
+# 12. INTENT DETECTION
 # ============================================================
 
 def detect_intent(question):
+
     question = str(question).lower()
 
-    # Flower-drop intents
+    # Flower-drop intents.
+
     flower_terms = [
-        "flower", "flowers", "blossom", "blossoms", "fruit set"
+        "flower",
+        "flowers",
+        "blossom",
+        "blossoms",
+        "fruit set"
     ]
 
     if (
         any(term in question for term in [
-            "manage", "management", "prevent",
-            "prevention", "avoid", "reduce", "control"
+            "manage",
+            "management",
+            "prevent",
+            "prevention",
+            "avoid",
+            "reduce",
+            "control"
         ])
         and any(term in question for term in flower_terms)
     ):
+
         return "management and prevention"
 
     if (
         any(term in question for term in [
-            "water", "watering", "irrigation", "nitrogen",
-            "nutrient", "nutrition", "fertilizer", "fertilization"
+            "water",
+            "watering",
+            "irrigation",
+            "nitrogen",
+            "nutrient",
+            "nutrition",
+            "fertilizer",
+            "fertilization"
         ])
         and any(term in question for term in flower_terms)
     ):
+
         return "water and nutrition"
 
     if (
         any(term in question for term in [
-            "temperature", "hot", "heat", "cold", "warm",
-            "night temperature", "day temperature"
+            "temperature",
+            "hot",
+            "heat",
+            "cold",
+            "warm",
+            "night temperature",
+            "day temperature"
         ])
         and any(term in question for term in flower_terms)
     ):
+
         return "temperature stress"
 
     if any(term in question for term in [
-        "pollination", "pollen", "pollinate",
-        "self-pollination", "fruit formation"
+        "pollination",
+        "pollen",
+        "pollinate",
+        "self-pollination",
+        "fruit formation"
     ]):
+
         return "pollination"
 
     if (
         any(term in question for term in [
-            "why", "cause", "causes", "reason", "reasons",
-            "flower drop", "blossom drop",
-            "flowers falling", "flowers dropping"
+            "why",
+            "cause",
+            "causes",
+            "reason",
+            "reasons",
+            "flower drop",
+            "blossom drop",
+            "flowers falling",
+            "flowers dropping"
         ])
         and any(term in question for term in flower_terms)
     ):
+
         return "common causes"
 
-    # General intents
+    # General intents.
+
     if any(term in question for term in [
-        "symptom", "symptoms", "sign", "signs",
-        "brown spots", "circular spots",
-        "yellow leaves", "yellowing",
-        "wilting", "discoloration",
-        "dark lesions", "water-soaked",
-        "dark patches", "lesions"
+        "symptom",
+        "symptoms",
+        "sign",
+        "signs",
+        "brown spots",
+        "circular spots",
+        "yellow leaves",
+        "yellowing",
+        "wilting",
+        "discoloration",
+        "dark lesions",
+        "water-soaked",
+        "dark patches",
+        "lesions"
     ]):
+
         return "symptoms"
 
     if any(term in question for term in [
-        "spread", "spreads", "spreading",
-        "transmission", "transmit"
+        "spread",
+        "spreads",
+        "spreading",
+        "transmission",
+        "transmit"
     ]):
+
         return "disease spread"
 
     if any(term in question for term in [
-        "cause", "causes", "caused by",
-        "reason", "reasons", "fungus",
-        "fungi", "pathogen", "responsible for", "why"
+        "cause",
+        "causes",
+        "caused by",
+        "reason",
+        "reasons",
+        "fungus",
+        "fungi",
+        "pathogen",
+        "responsible for",
+        "why"
     ]):
+
         return "causes"
 
     if any(term in question for term in [
-        "treat", "treatment", "manage",
-        "management", "control", "cure"
+        "treat",
+        "treatment",
+        "manage",
+        "management",
+        "control",
+        "cure"
     ]):
+
         return "management and treatment"
 
     if any(term in question for term in [
-        "prevent", "prevention", "avoid",
-        "protect", "protection"
+        "prevent",
+        "prevention",
+        "avoid",
+        "protect",
+        "protection"
     ]):
+
         return "prevention"
 
     if any(term in question for term in [
-        "water", "watering", "irrigation"
+        "water",
+        "watering",
+        "irrigation"
     ]):
+
         return "watering"
 
     if any(term in question for term in [
-        "sunlight", "sunlight hours"
+        "sunlight",
+        "sunlight hours"
     ]):
+
         return "sunlight"
 
     if any(term in question for term in [
-        "soil", "drainage"
+        "soil",
+        "drainage"
     ]):
+
         return "soil"
 
     if any(term in question for term in [
-        "fertilizer", "fertilization",
-        "nutrition", "nutrients", "nitrogen"
+        "fertilizer",
+        "fertilization",
+        "nutrition",
+        "nutrients",
+        "nitrogen"
     ]):
+
         return "fertilization"
 
     if any(term in question for term in [
-        "spacing", "support", "pruning"
+        "spacing",
+        "support",
+        "pruning"
     ]):
+
         return "plant maintenance"
 
     if any(term in question for term in [
-        "care", "tomato plants", "tomato crop"
+        "care",
+        "tomato plants",
+        "tomato crop"
     ]):
+
         return "general care"
 
     return "general"
 
 
 # ============================================================
-# 12. AGRICULTURAL QUESTION VALIDATION
-# First uses clear keyword rules; Llama is only used for ambiguous
-# questions. This is a lightweight scope check, not a perfect classifier.
+# 13. AGRICULTURAL QUESTION VALIDATION
 # ============================================================
 
 def hybrid_agriculture_check(question):
+
     question_lower = str(question).lower().strip()
 
     non_agriculture_keywords = [
-        "recipe", "soup", "cooking", "cook",
-        "baking", "restaurant",
-        "capital of", "football", "fifa",
-        "world cup", "cricket", "basketball",
-        "tennis", "movie", "film", "actor",
-        "actress", "programming",
-        "javascript", "python code",
-        "video game", "music", "song",
-        "politics", "election", "president",
+        "recipe",
+        "soup",
+        "cooking",
+        "cook",
+        "baking",
+        "restaurant",
+        "capital of",
+        "football",
+        "fifa",
+        "world cup",
+        "cricket",
+        "basketball",
+        "tennis",
+        "movie",
+        "film",
+        "actor",
+        "actress",
+        "programming",
+        "javascript",
+        "python code",
+        "video game",
+        "music",
+        "song",
+        "politics",
+        "election",
+        "president",
         "celebrity"
     ]
 
     if any(term in question_lower for term in non_agriculture_keywords):
+
         return "NOT_AGRICULTURE"
 
     agriculture_keywords = [
-        "farming", "agriculture", "cultivation",
-        "crop disease", "plant disease",
-        "pest control", "soil fertility",
-        "irrigation", "fertilizer",
-        "pollination", "harvesting",
-        "plant growth", "leaf disease",
-        "tomato blight", "early blight",
-        "late blight", "plant roots",
-        "plant leaves", "tomato crop",
-        "tomato plant", "tomato plants",
-        "tomato flowers", "flower drop",
-        "blossom drop", "fruit set",
-        "healthy tomato", "plant watering",
-        "plant nutrition", "crop management",
-        "plant symptoms", "crop production",
-        "soil moisture", "plant sunlight"
+        "farming",
+        "agriculture",
+        "cultivation",
+        "crop disease",
+        "plant disease",
+        "pest control",
+        "soil fertility",
+        "irrigation",
+        "fertilizer",
+        "pollination",
+        "harvesting",
+        "plant growth",
+        "leaf disease",
+        "tomato blight",
+        "early blight",
+        "late blight",
+        "plant roots",
+        "plant leaves",
+        "tomato crop",
+        "tomato plant",
+        "tomato plants",
+        "tomato flowers",
+        "flower drop",
+        "blossom drop",
+        "fruit set",
+        "healthy tomato",
+        "plant watering",
+        "plant nutrition",
+        "crop management",
+        "plant symptoms",
+        "crop production",
+        "soil moisture",
+        "plant sunlight"
     ]
 
     if any(term in question_lower for term in agriculture_keywords):
+
         return "AGRICULTURE"
 
     prompt = f"""
@@ -473,6 +692,7 @@ Label:
 """
 
     try:
+
         response = llm(
             prompt,
             max_tokens=10,
@@ -488,59 +708,111 @@ Label:
         )
 
         if not labels or len(set(labels)) > 1:
+
             return "UNCERTAIN"
 
         return labels[0]
 
     except Exception as error:
+
         print("Question classification error:", error)
+
         return "UNCERTAIN"
 
 
 # ============================================================
-# 13. INTENT-TO-SECTION MAPPING
+# 14. INTENT-TO-SECTION MAPPING
 # ============================================================
 
 SECTION_MAPPING = {
+
     "symptoms": ["SYMPTOMS"],
+
     "disease spread": ["DISEASE SPREAD"],
-    "causes": ["OVERVIEW", "FAVORABLE CONDITIONS"],
-    "management and treatment": ["MANAGEMENT AND TREATMENT"],
-    "prevention": ["PREVENTION", "DISEASE PREVENTION"],
-    "watering": ["WATERING AND IRRIGATION"],
-    "sunlight": ["SUNLIGHT REQUIREMENTS"],
-    "soil": ["SOIL REQUIREMENTS"],
-    "fertilization": ["NUTRITION AND FERTILIZATION"],
+
+    "causes": [
+        "OVERVIEW",
+        "FAVORABLE CONDITIONS"
+    ],
+
+    "management and treatment": [
+        "MANAGEMENT AND TREATMENT"
+    ],
+
+    "prevention": [
+        "PREVENTION",
+        "DISEASE PREVENTION"
+    ],
+
+    "watering": [
+        "WATERING AND IRRIGATION"
+    ],
+
+    "sunlight": [
+        "SUNLIGHT REQUIREMENTS"
+    ],
+
+    "soil": [
+        "SOIL REQUIREMENTS"
+    ],
+
+    "fertilization": [
+        "NUTRITION AND FERTILIZATION"
+    ],
+
     "plant maintenance": [
         "PLANT SPACING AND SUPPORT",
         "GENERAL PLANT MAINTENANCE"
     ],
+
     "general care": [
         "OVERVIEW",
         "GENERAL PLANT MAINTENANCE"
     ],
-    "common causes": ["COMMON CAUSES"],
-    "temperature stress": ["TEMPERATURE STRESS"],
-    "pollination": ["POLLINATION PROBLEMS"],
-    "water and nutrition": ["WATER AND NUTRITIONAL STRESS"],
-    "management and prevention": ["MANAGEMENT AND PREVENTION"]
+
+    "common causes": [
+        "COMMON CAUSES"
+    ],
+
+    "temperature stress": [
+        "TEMPERATURE STRESS"
+    ],
+
+    "pollination": [
+        "POLLINATION PROBLEMS"
+    ],
+
+    "water and nutrition": [
+        "WATER AND NUTRITIONAL STRESS"
+    ],
+
+    "management and prevention": [
+        "MANAGEMENT AND PREVENTION"
+    ]
 }
 
 
 # ============================================================
-# 14. HELPER: GET SOURCE URLS FROM CHROMA METADATA
-# Supports metadata stored as a string or list, plus fallbacks.
+# 15. HELPER: GET SOURCE URLS
 # ============================================================
 
 def get_source_urls(metadata, disease):
+
     value = metadata.get("source_urls", [])
 
     if isinstance(value, list):
+
         urls = value
+
     elif isinstance(value, str):
-        # Handles a single URL or URLs separated by commas/newlines.
-        urls = re.findall(r"https?://[^\s,\]]+", value)
+
+        urls = re.findall(
+            r"https?://[^\s,\]]+",
+            value
+        )
+
     else:
+
         urls = []
 
     urls = [
@@ -550,35 +822,46 @@ def get_source_urls(metadata, disease):
     ]
 
     if not urls:
+
         urls = SOURCE_URLS.get(disease, [])
 
-    # Remove duplicates while preserving order.
     return list(dict.fromkeys(urls))
 
 
 # ============================================================
-# 15. RAG KNOWLEDGE RETRIEVAL
-# Rejects unsupported topics and prioritizes the detected intent.
+# 16. RAG KNOWLEDGE RETRIEVAL
+# Uses image prediction when the question does not identify
+# a supported disease or topic.
 # ============================================================
 
 def retrieve_knowledge(
     question,
     threshold=RAG_DISTANCE_THRESHOLD,
-    top_k=RAG_TOP_K
+    top_k=RAG_TOP_K,
+    predicted_disease=None
 ):
-    disease = detect_disease_topic(question)
+
+    disease = resolve_disease_topic(
+        question,
+        predicted_disease
+    )
+
     intent = detect_intent(question)
 
     print("Detected disease:", disease or "Unknown")
+
     print("Detected intent:", intent)
 
     if disease is None:
+
         print("\nPlantPulse currently supports:")
         print("- Early Blight")
         print("- Late Blight")
         print("- Healthy Tomato Care")
         print("- Tomato Flower Drop")
+
         print("\nI could not identify a supported topic.")
+
         return None
 
     query_embedding = embedding_model.encode(
@@ -589,20 +872,29 @@ def retrieve_knowledge(
         query_embeddings=query_embedding,
         n_results=min(int(top_k), collection.count()),
         where={"disease": disease},
-        include=["documents", "metadatas", "distances"]
+        include=[
+            "documents",
+            "metadatas",
+            "distances"
+        ]
     )
 
     documents = results.get("documents", [[]])[0]
+
     metadatas = results.get("metadatas", [[]])[0]
+
     distances = results.get("distances", [[]])[0]
 
     candidates = []
 
     for index, document in enumerate(documents):
+
         metadata = metadatas[index] or {}
+
         distance = float(distances[index])
 
         if distance <= threshold:
+
             candidates.append({
                 "document": document,
                 "metadata": metadata,
@@ -610,17 +902,21 @@ def retrieve_knowledge(
             })
 
     if not candidates:
+
         print("\nPlantPulse: Insufficient relevant evidence.")
+
         print("Please consult an agricultural specialist.")
+
         return None
 
     preferred_sections = SECTION_MAPPING.get(intent, [])
+
     print("Preferred sections:", preferred_sections)
 
-    # Put preferred sections first, then use cosine distance.
     candidates.sort(
         key=lambda item: (
-            item["metadata"].get("section", "") not in preferred_sections,
+            item["metadata"].get("section", "")
+            not in preferred_sections,
             item["distance"]
         )
     )
@@ -628,110 +924,191 @@ def retrieve_knowledge(
     selected = candidates[:RAG_MAX_CONTEXT_CHUNKS]
 
     for index, item in enumerate(selected, start=1):
+
         print("\nResult:", index)
-        print("Section:", item["metadata"].get("section", "Unknown"))
-        print("Source:", item["metadata"].get("source", "Unknown"))
-        print("Distance:", round(item["distance"], 4))
+
+        print(
+            "Section:",
+            item["metadata"].get("section", "Unknown")
+        )
+
+        print(
+            "Source:",
+            item["metadata"].get("source", "Unknown")
+        )
+
+        print(
+            "Distance:",
+            round(item["distance"], 4)
+        )
+
         print(item["document"])
+
         print("-" * 50)
 
     return selected
 
 
 # ============================================================
-# 16. PREDICT DISEASE FROM A TOMATO LEAF IMAGE
-# EfficientNet preprocessing is already included in this model's
-# architecture; do not divide the input by 255 again here.
+# 17. PREDICT DISEASE FROM TOMATO LEAF IMAGE
 # ============================================================
 
-def predict_disease(image_path, threshold=CONFIDENCE_THRESHOLD):
+def predict_disease(
+    image_path,
+    threshold=CONFIDENCE_THRESHOLD
+):
+
     if not os.path.isfile(image_path):
+
         raise FileNotFoundError(
             "Image file not found: " + str(image_path)
         )
 
     try:
+
         with Image.open(image_path) as image:
+
             img = image.convert("RGB")
+
             img = img.resize(IMAGE_SIZE)
-            img_array = np.asarray(img, dtype=np.float32)
+
+            img_array = np.asarray(
+                img,
+                dtype=np.float32
+            )
+
     except Exception as error:
+
         raise ValueError(
             "Could not open this image. Please use a valid JPG or PNG. "
             + str(error)
         )
 
-    img_array = np.expand_dims(img_array, axis=0)
+    img_array = np.expand_dims(
+        img_array,
+        axis=0
+    )
 
-    predictions = model.predict(img_array, verbose=0)[0]
+    predictions = model.predict(
+        img_array,
+        verbose=0
+    )[0]
 
-    predicted_index = int(np.argmax(predictions))
-    confidence = float(predictions[predicted_index]) * 100.0
+    predicted_index = int(
+        np.argmax(predictions)
+    )
+
+    confidence = (
+        float(predictions[predicted_index]) * 100.0
+    )
+
     disease = class_names[predicted_index]
 
     print("\n========== IMAGE PREDICTION ==========")
+
     print("Predicted Disease:", disease)
+
     print(f"Confidence: {confidence:.2f}%")
 
     if confidence < threshold:
+
         print("\nPlantPulse is not sufficiently confident.")
+
         print("Please upload another clear tomato leaf image.")
+
         print(f"Required threshold: {threshold:.2f}%")
+
         return disease, confidence, False
 
     return disease, confidence, True
 
 
 # ============================================================
-# 17. PLANTPULSE FARMER QUESTION / RAG / ANSWER
-# Uses retrieved knowledge as the factual basis.
-# If retrieval fails, it abstains instead of asking the small local
-# model to invent agricultural advice from its pretrained knowledge.
+# 18. PLANTPULSE FARMER QUESTION / RAG / ANSWER
 # ============================================================
 
-def plantpulse_ask(disease, confidence, farmer_question):
+def plantpulse_ask(
+    disease,
+    confidence,
+    farmer_question
+):
+
     print("\n========== PLANTPULSE RAG ==========")
 
-    retrieved_docs = retrieve_knowledge(farmer_question)
+    retrieved_docs = retrieve_knowledge(
+        farmer_question,
+        predicted_disease=disease
+    )
 
     if not retrieved_docs:
+
         print("\nPlantPulse: Relevant verified evidence is unavailable.")
+
         print("I cannot provide a reliable evidence-based answer.")
+
         print("Please consult a local agricultural specialist.")
+
         return None
 
-    # Prefer chunks from the intended section when present.
     intent = detect_intent(farmer_question)
-    preferred_sections = SECTION_MAPPING.get(intent, [])
+
+    preferred_sections = SECTION_MAPPING.get(
+        intent,
+        []
+    )
 
     preferred_docs = [
-        item for item in retrieved_docs
-        if item["metadata"].get("section", "") in preferred_sections
+        item
+        for item in retrieved_docs
+        if item["metadata"].get("section", "")
+        in preferred_sections
     ]
 
-    # If the preferred section was not retrieved, use the best
-    # similarity-ranked evidence rather than returning zero documents.
-    evidence_docs = preferred_docs if preferred_docs else retrieved_docs
+    evidence_docs = (
+        preferred_docs
+        if preferred_docs
+        else retrieved_docs
+    )
+
     evidence_docs = evidence_docs[:RAG_MAX_CONTEXT_CHUNKS]
 
     print("\nRelevant documents:", len(evidence_docs))
 
     context_parts = []
+
     all_urls = []
 
+    topic = resolve_disease_topic(
+        farmer_question,
+        disease
+    )
+
     for index, item in enumerate(evidence_docs, start=1):
+
         metadata = item["metadata"]
-        section = metadata.get("section", "Unknown")
-        source = metadata.get("source", "Unknown")
+
+        section = metadata.get(
+            "section",
+            "Unknown"
+        )
+
+        source = metadata.get(
+            "source",
+            "Unknown"
+        )
 
         context_parts.append(
             f"[Evidence {index} | Section: {section} | File: {source}]\n"
             f"{item['document']}"
         )
 
-        all_urls.extend(get_source_urls(metadata, detect_disease_topic(farmer_question)))
+        all_urls.extend(
+            get_source_urls(
+                metadata,
+                topic
+            )
+        )
 
-    # Unique references
     all_urls = list(dict.fromkeys(all_urls))
 
     context = "\n\n".join(context_parts)
@@ -740,17 +1117,25 @@ def plantpulse_ask(disease, confidence, farmer_question):
 You are PlantPulse, a cautious tomato-growing information assistant.
 
 Answer the farmer using ONLY the supplied knowledge-base evidence.
-Do not use outside facts from your pretrained knowledge.
-Do not add symptoms, causes, measurements, pesticide names, doses,
-application rates, or treatment instructions unless they appear in
-the supplied evidence.
 
-If the evidence does not answer part of the question, clearly say
-that the knowledge base does not provide enough information.
-Do not guess. Keep the answer clear and concise.
+Do not use outside facts from your pretrained knowledge.
+
+Do not add symptoms, causes, measurements, pesticide names,
+doses, application rates, or treatment instructions unless
+they appear in the supplied evidence.
+
+If the evidence does not answer part of the question,
+clearly say that the knowledge base does not provide enough
+information.
+
+Do not guess.
+
+Keep the answer clear and concise.
+
 Do not claim that an image prediction is a confirmed diagnosis.
 
 Classifier output: {disease}
+
 Classifier confidence: {confidence:.2f}%
 
 Farmer question:
@@ -765,6 +1150,7 @@ Write a short answer grounded only in the evidence above.
     print("\n========== EVIDENCE-BASED ANSWER ==========")
 
     try:
+
         response = llm(
             prompt,
             max_tokens=250,
@@ -775,6 +1161,7 @@ Write a short answer grounded only in the evidence above.
         answer = response["choices"][0]["text"].strip()
 
         if not answer:
+
             answer = (
                 "The knowledge base contains relevant information, "
                 "but the language model did not produce an answer. "
@@ -782,10 +1169,13 @@ Write a short answer grounded only in the evidence above.
             )
 
     except Exception as error:
+
         print("LLM answer generation failed:", error)
+
         answer = (
             "The knowledge base retrieved relevant information, "
-            "but answer generation failed. Please review the evidence below."
+            "but answer generation failed. "
+            "Please review the evidence below."
         )
 
     print(answer)
@@ -793,12 +1183,17 @@ Write a short answer grounded only in the evidence above.
     print("\n========== SUPPORTING REFERENCES ==========")
 
     if all_urls:
+
         for index, url in enumerate(all_urls, start=1):
+
             print(f"{index}. {url}")
+
     else:
+
         print("No source URLs were stored for the retrieved chunks.")
 
     print("\n========== IMPORTANT DISCLAIMER ==========")
+
     print(
         "PlantPulse provides decision-support information, not a "
         "confirmed laboratory diagnosis. Follow local agricultural "
@@ -807,57 +1202,90 @@ Write a short answer grounded only in the evidence above.
     )
 
     return {
+
         "prediction": disease,
+
         "confidence": confidence,
+
         "question": farmer_question,
+
         "answer": answer,
+
         "evidence": evidence_docs,
+
         "references": all_urls
     }
 
 
 # ============================================================
-# 18. IMAGE ANALYSIS WRAPPER
+# 19. IMAGE ANALYSIS WRAPPER
 # ============================================================
 
 def plantpulse_analyze(image_path):
-    disease, confidence, accepted = predict_disease(image_path)
+
+    disease, confidence, accepted = predict_disease(
+        image_path
+    )
+
     return disease, confidence, accepted
 
 
 # ============================================================
-# 19. MAIN PLANTPULSE FUNCTION
+# 20. MAIN PLANTPULSE FUNCTION
 # ============================================================
 
-def plantpulse(image_path, farmer_question):
-    if not isinstance(farmer_question, str) or not farmer_question.strip():
+def plantpulse(
+    image_path,
+    farmer_question
+):
+
+    if (
+        not isinstance(farmer_question, str)
+        or not farmer_question.strip()
+    ):
+
         print("PlantPulse: Please enter an agricultural question.")
+
         return None
 
     print("\n========== QUESTION VALIDATION ==========")
 
-    validation = hybrid_agriculture_check(farmer_question)
+    validation = hybrid_agriculture_check(
+        farmer_question
+    )
 
     print("Question classification:", validation)
 
     if validation == "NOT_AGRICULTURE":
+
         print("\nPlantPulse: This question is outside")
+
         print("the scope of agricultural assistance.")
+
         return None
 
     if validation == "UNCERTAIN":
+
         print("\nPlantPulse: I could not confidently classify")
+
         print("this question. Please clarify it.")
+
         return None
 
     print("\n========== IMAGE ANALYSIS ==========")
 
-    disease, confidence, accepted = plantpulse_analyze(image_path)
+    disease, confidence, accepted = plantpulse_analyze(
+        image_path
+    )
 
     if not accepted:
+
         print("\n========== PLANTPULSE WARNING ==========")
+
         print("The prediction did not meet the confidence threshold.")
+
         print("Please try another clear tomato leaf image.")
+
         return None
 
     result = plantpulse_ask(
@@ -870,32 +1298,57 @@ def plantpulse(image_path, farmer_question):
 
 
 # ============================================================
-# 20. INITIALIZATION SUMMARY
+# 21. INITIALIZATION SUMMARY
 # ============================================================
 
 print("\n==========================================")
+
 print("       PLANTPULSE INITIALIZED")
+
 print("==========================================")
+
 print("EfficientNet-B0: Loaded")
+
 print("Class names:", class_names)
+
 print("Embedding model: Loaded")
+
 print("ChromaDB: Connected")
+
 print("Knowledge chunks:", collection.count())
+
 print("Llama 3.2: Loaded")
+
 print("Confidence threshold:", CONFIDENCE_THRESHOLD, "%")
+
 print("RAG distance threshold:", RAG_DISTANCE_THRESHOLD)
+
 print("\nAvailable topic categories:")
+
 print("1. Early Blight")
+
 print("2. Late Blight")
+
 print("3. Healthy Tomato Care")
+
 print("4. Tomato Flower Drop")
+
 print("\nAvailable main functions:")
+
 print("1. predict_disease(image_path)")
+
 print("2. detect_disease_topic(question)")
+
 print("3. detect_intent(question)")
+
 print("4. hybrid_agriculture_check(question)")
-print("5. retrieve_knowledge(question)")
+
+print("5. retrieve_knowledge(question, predicted_disease=None)")
+
 print("6. plantpulse_ask(disease, confidence, farmer_question)")
+
 print("7. plantpulse(image_path, farmer_question)")
+
 print("\nPlantPulse is ready.")
+
 print("==========================================")

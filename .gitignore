@@ -1,36 +1,19 @@
-# Dataset
+# Dataset and generated database
 dataset/
-
-# Trained models
-models/
-*.keras
-*.h5
-*.gguf
-*.weights.h5
-
-# ChromaDB
 chroma_db/
+
+# Downloaded local models
+models/embedding_model/
+models/*.gguf
+models/*.keras
 
 # Python cache
 __pycache__/
-*.py[cod]
+*.pyc
+.venv/
 
 # Jupyter checkpoints
 .ipynb_checkpoints/
 
-# Virtual environments
-venv/
-.venv/
-env/
-
 # Environment variables and secrets
 .env
-
-# OS files
-.DS_Store
-Thumbs.db
-desktop.ini
-
-# Temporary files
-*.log
-*.tmp
